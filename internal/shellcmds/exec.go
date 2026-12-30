@@ -18,14 +18,28 @@ type speclessInput struct {
 
 func makeToolHandler(cmd Command) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		var in speclessInput
-		if len(req.Params.Arguments) > 0 {
-			if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
-				return errorResult(fmt.Sprintf("invalid arguments: %v", err)), nil
+		var (
+			args  []string
+			stdin string
+		)
+		if cmd.Spec != nil {
+			var err error
+			args, stdin, err = cmd.Spec.BuildArgs(req.Params.Arguments)
+			if err != nil {
+				return errorResult(err.Error()), nil
 			}
+		} else {
+			var in speclessInput
+			if len(req.Params.Arguments) > 0 {
+				if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+					return errorResult(fmt.Sprintf("invalid arguments: %v", err)), nil
+				}
+			}
+			args = in.Args
+			stdin = in.Stdin
 		}
 
-		out, err := executeCommand(ctx, cmd, in.Args, in.Stdin)
+		out, err := executeCommand(ctx, cmd, args, stdin)
 		if err != nil {
 			var exitErr *exec.ExitError
 			if errors.As(err, &exitErr) {
