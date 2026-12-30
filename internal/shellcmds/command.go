@@ -86,15 +86,32 @@ func DiscoverCommands(commandsDir string) (string, []Command, error) {
 	commands := make([]Command, 0, len(cmdOrder))
 	for _, name := range cmdOrder {
 		fullPath := execCommands[name]
-		if files, ok := sidecars[name]; ok {
-			specPath := filepath.Join(absDir, files[0])
+		embeddedYAML, hasEmbedded, err := readEmbeddedSpec(fullPath)
+		if err != nil {
+			return "", nil, fmt.Errorf("command %q: %w", name, err)
+		}
+
+		sidecarFiles, hasSidecar := sidecars[name]
+		if hasEmbedded && hasSidecar {
+			return "", nil, fmt.Errorf("command %q has both an embedded spec and a sidecar spec %q", name, sidecarFiles[0])
+		}
+		if hasSidecar {
+			specPath := filepath.Join(absDir, sidecarFiles[0])
 			data, err := os.ReadFile(specPath)
 			if err != nil {
-				return "", nil, fmt.Errorf("read sidecar spec %q: %w", files[0], err)
+				return "", nil, fmt.Errorf("read sidecar spec %q: %w", sidecarFiles[0], err)
 			}
 			spec, err := ParseSpec(name, data)
 			if err != nil {
-				return "", nil, fmt.Errorf("sidecar spec %q: %w", files[0], err)
+				return "", nil, fmt.Errorf("sidecar spec %q: %w", sidecarFiles[0], err)
+			}
+			commands = append(commands, newSpecCommand(name, fullPath, absDir, spec))
+			continue
+		}
+		if hasEmbedded {
+			spec, err := ParseSpec(name, embeddedYAML)
+			if err != nil {
+				return "", nil, fmt.Errorf("embedded spec: %w", err)
 			}
 			commands = append(commands, newSpecCommand(name, fullPath, absDir, spec))
 			continue
