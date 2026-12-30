@@ -93,6 +93,21 @@ func readEmbeddedSpec(path string) ([]byte, bool, error) {
 func extractEmbeddedSpec(r io.Reader) ([]byte, bool, error) {
 	br := bufio.NewReader(r)
 
+	// Bail out early on binary files or scripts that do not start with a
+	// comment, shebang, or whitespace, avoiding an unbounded ReadString('\n').
+	peek, err := br.Peek(1)
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	switch peek[0] {
+	case '#', ' ', '\t', '\r', '\n':
+	default:
+		return nil, false, nil
+	}
+
 	readLine := func() (string, bool, error) {
 		line, err := br.ReadString('\n')
 		if err != nil && !errors.Is(err, io.EOF) {
@@ -184,6 +199,12 @@ func ParseSpec(commandName string, data []byte) (*CommandSpec, error) {
 		p, err := validateParamSpec(commandName, i, rp, spec.paramsByKey)
 		if err != nil {
 			return nil, err
+		}
+		if p.Name == "stdin" && spec.Stdin {
+			return nil, fmt.Errorf("command %q: param name %q is reserved when stdin is enabled", commandName, p.Name)
+		}
+		if p.Name == "args" && spec.ExtraArgs {
+			return nil, fmt.Errorf("command %q: param name %q is reserved when extra_args is enabled", commandName, p.Name)
 		}
 		spec.Params = append(spec.Params, p)
 		spec.paramsByKey[p.Name] = p
@@ -324,6 +345,13 @@ func containsScalar(enum []any, val any, pt ParamType) bool {
 	return false
 }
 
+func stdinSchemaProperty() map[string]any {
+	return map[string]any{
+		"type":        "string",
+		"description": "Text piped to the command's stdin",
+	}
+}
+
 // InputSchema generates the MCP JSON Schema for this Command Spec.
 func (s *CommandSpec) InputSchema() map[string]any {
 	props := make(map[string]any, len(s.Params)+2)
@@ -349,10 +377,7 @@ func (s *CommandSpec) InputSchema() map[string]any {
 	}
 
 	if s.Stdin {
-		props["stdin"] = map[string]any{
-			"type":        "string",
-			"description": "Text piped to the command's stdin",
-		}
+		props["stdin"] = stdinSchemaProperty()
 	}
 	if s.ExtraArgs {
 		props["args"] = map[string]any{
@@ -406,7 +431,7 @@ func (s *CommandSpec) BuildArgs(rawArgs json.RawMessage) ([]string, string, erro
 
 	var stdin string
 	if s.Stdin {
-		if raw, ok := input["stdin"]; ok && raw != nil {
+		if raw, ok := input["stdin"]; ok {
 			str, ok := raw.(string)
 			if !ok {
 				return nil, "", fmt.Errorf("stdin must be a string")
@@ -417,7 +442,7 @@ func (s *CommandSpec) BuildArgs(rawArgs json.RawMessage) ([]string, string, erro
 
 	var extra []string
 	if s.ExtraArgs {
-		if raw, ok := input["args"]; ok && raw != nil {
+		if raw, ok := input["args"]; ok {
 			slice, ok := raw.([]any)
 			if !ok {
 				return nil, "", fmt.Errorf("args must be an array of strings")
