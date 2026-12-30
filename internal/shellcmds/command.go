@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -74,7 +75,13 @@ func DiscoverCommands(commandsDir string) (string, []Command, error) {
 		cmdOrder = append(cmdOrder, name)
 	}
 
-	for base, files := range sidecars {
+	sidecarBases := make([]string, 0, len(sidecars))
+	for base := range sidecars {
+		sidecarBases = append(sidecarBases, base)
+	}
+	sort.Strings(sidecarBases)
+	for _, base := range sidecarBases {
+		files := sidecars[base]
 		if len(files) > 1 {
 			return "", nil, fmt.Errorf("command %q has conflicting sidecar specs: %s", base, strings.Join(files, ", "))
 		}
@@ -95,23 +102,27 @@ func DiscoverCommands(commandsDir string) (string, []Command, error) {
 		if hasEmbedded && hasSidecar {
 			return "", nil, fmt.Errorf("command %q has both an embedded spec and a sidecar spec %q", name, sidecarFiles[0])
 		}
-		if hasSidecar {
+		var (
+			specData   []byte
+			specOrigin string
+		)
+		switch {
+		case hasSidecar:
 			specPath := filepath.Join(absDir, sidecarFiles[0])
-			data, err := os.ReadFile(specPath)
+			specData, err = os.ReadFile(specPath)
 			if err != nil {
 				return "", nil, fmt.Errorf("read sidecar spec %q: %w", sidecarFiles[0], err)
 			}
-			spec, err := ParseSpec(name, data)
-			if err != nil {
-				return "", nil, fmt.Errorf("sidecar spec %q: %w", sidecarFiles[0], err)
-			}
-			commands = append(commands, newSpecCommand(name, fullPath, absDir, spec))
-			continue
+			specOrigin = fmt.Sprintf("sidecar spec %q", sidecarFiles[0])
+		case hasEmbedded:
+			specData = embeddedYAML
+			specOrigin = "embedded spec"
 		}
-		if hasEmbedded {
-			spec, err := ParseSpec(name, embeddedYAML)
+
+		if specOrigin != "" {
+			spec, err := ParseSpec(name, specData)
 			if err != nil {
-				return "", nil, fmt.Errorf("embedded spec: %w", err)
+				return "", nil, fmt.Errorf("%s: %w", specOrigin, err)
 			}
 			commands = append(commands, newSpecCommand(name, fullPath, absDir, spec))
 			continue
@@ -158,10 +169,7 @@ func newSpeclessCommand(name, path, dir string) Command {
 					"items":       map[string]any{"type": "string"},
 					"description": "Positional arguments passed to the command in order",
 				},
-				"stdin": map[string]any{
-					"type":        "string",
-					"description": "Text piped to the command's stdin",
-				},
+				"stdin": stdinSchemaProperty(),
 			},
 			"additionalProperties": false,
 		},

@@ -2,8 +2,6 @@ package shellcmds_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -82,7 +80,7 @@ cat
 	if callRes.IsError {
 		t.Fatalf("expected IsError=false, got content: %+v", callRes.Content)
 	}
-	text := callRes.Content[0].(*mcp.TextContent).Text
+	text := firstText(t, callRes)
 	if !strings.Contains(text, "args=--service api --force stdin=reason=deploy") {
 		t.Errorf("unexpected output: %q", text)
 	}
@@ -115,9 +113,7 @@ params:
     pass_as: positional
     description: Profile name
 `
-	if err := os.WriteFile(filepath.Join(dir, "sidecar-cmd.yaml"), []byte(sidecarYAML), 0o644); err != nil {
-		t.Fatalf("write sidecar: %v", err)
-	}
+	writeFile(t, dir, "sidecar-cmd.yaml", sidecarYAML, 0o644)
 
 	session, _ := startTestClient(t, dir)
 	listRes, err := session.ListTools(context.Background(), nil)
@@ -207,10 +203,7 @@ func TestEmbeddedAndSidecarConflictFailsFast(t *testing.T) {
 # ---
 echo hi
 `)
-			sidecarPath := filepath.Join(dir, "dup"+ext)
-			if err := os.WriteFile(sidecarPath, []byte("description: Sidecar description\n"), 0o644); err != nil {
-				t.Fatalf("write sidecar: %v", err)
-			}
+			writeFile(t, dir, "dup"+ext, "description: Sidecar description\n", 0o644)
 
 			_, err := shellcmds.New(dir)
 			if err == nil {

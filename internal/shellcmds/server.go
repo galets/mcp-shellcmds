@@ -9,7 +9,6 @@ import (
 // Server exposes discovered Commands as MCP tools over Streamable HTTP at /mcp.
 type Server struct {
 	commandsDir string
-	mcpServer   *mcp.Server
 	httpHandler http.Handler
 }
 
@@ -43,7 +42,6 @@ func New(commandsDir string) (*Server, error) {
 
 	return &Server{
 		commandsDir: absDir,
-		mcpServer:   mcpServer,
 		httpHandler: mux,
 	}, nil
 }

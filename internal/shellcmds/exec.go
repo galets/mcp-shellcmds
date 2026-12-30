@@ -42,7 +42,9 @@ func makeToolHandler(cmd Command) mcp.ToolHandler {
 		} else {
 			var in speclessInput
 			if len(req.Params.Arguments) > 0 {
-				if err := json.Unmarshal(req.Params.Arguments, &in); err != nil {
+				dec := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
+				dec.DisallowUnknownFields()
+				if err := dec.Decode(&in); err != nil {
 					return errorResult(fmt.Sprintf("invalid arguments: %v", err)), nil
 				}
 			}
