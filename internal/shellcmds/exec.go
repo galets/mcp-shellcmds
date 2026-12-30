@@ -1,14 +1,25 @@
 package shellcmds
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+const (
+	defaultTimeout = 30 * time.Second
+	maxStdinBytes  = 1048576
+	maxOutputBytes = 1048576
 )
 
 type speclessInput struct {
@@ -39,6 +50,10 @@ func makeToolHandler(cmd Command) mcp.ToolHandler {
 			stdin = in.Stdin
 		}
 
+		if len(stdin) > maxStdinBytes {
+			return errorResult(fmt.Sprintf("stdin exceeds maximum size of %d bytes", maxStdinBytes)), nil
+		}
+
 		out, err := executeCommand(ctx, cmd, args, stdin)
 		if err != nil {
 			var exitErr *exec.ExitError
@@ -58,14 +73,80 @@ func makeToolHandler(cmd Command) mcp.ToolHandler {
 	}
 }
 
+var envAllowlist = []string{"PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR"}
+
+func buildMinimalEnv() []string {
+	env := make([]string, 0, len(envAllowlist))
+	for _, key := range envAllowlist {
+		if val, ok := os.LookupEnv(key); ok {
+			env = append(env, key+"="+val)
+		}
+	}
+	return env
+}
+
+type limitedBuffer struct {
+	mu        sync.Mutex
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	rem := b.limit - b.buf.Len()
+	if rem <= 0 {
+		if len(p) > 0 {
+			b.truncated = true
+		}
+		return len(p), nil
+	}
+	if len(p) > rem {
+		b.buf.Write(p[:rem])
+		b.truncated = true
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
+
+func (b *limitedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.truncated {
+		return b.buf.String() + fmt.Sprintf("\n[output truncated at %d bytes]", b.limit)
+	}
+	return b.buf.String()
+}
+
 func executeCommand(ctx context.Context, cmd Command, args []string, stdin string) (string, error) {
-	c := exec.CommandContext(ctx, cmd.Path, args...)
+	timeout := cmd.Timeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+	execCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	c := exec.CommandContext(execCtx, cmd.Path, args...)
 	c.Dir = cmd.Dir
+	c.Env = buildMinimalEnv()
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error {
+		return syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	}
+	c.WaitDelay = 200 * time.Millisecond
 	if stdin != "" {
 		c.Stdin = strings.NewReader(stdin)
 	}
-	out, err := c.CombinedOutput()
-	return string(out), err
+	out := limitedBuffer{limit: maxOutputBytes}
+	c.Stdout = &out
+	c.Stderr = &out
+
+	err := c.Run()
+	if errors.Is(execCtx.Err(), context.DeadlineExceeded) {
+		return out.String(), fmt.Errorf("command timed out after %s", timeout)
+	}
+	return out.String(), err
 }
 
 func formatExitError(output string, exitCode int) string {
