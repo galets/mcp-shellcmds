@@ -1,12 +1,14 @@
 package shellcmds
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -71,6 +73,81 @@ type rawParamSpec struct {
 	Enum        []any     `yaml:"enum"`
 	Default     yaml.Node `yaml:"default"`
 	PassAs      string    `yaml:"pass_as"`
+}
+
+const embeddedSpecDelimiter = "# ---"
+
+func readEmbeddedSpec(path string) ([]byte, bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer f.Close()
+	return extractEmbeddedSpec(f)
+}
+
+// extractEmbeddedSpec extracts an Embedded Spec YAML block bounded by `# ---`
+// comment delimiters appearing immediately after an optional `#!` shebang line
+// and optional blank lines. Each line inside the block has its leading `#` and
+// at most one following space stripped.
+func extractEmbeddedSpec(r io.Reader) ([]byte, bool, error) {
+	br := bufio.NewReader(r)
+
+	readLine := func() (string, bool, error) {
+		line, err := br.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", false, err
+		}
+		if errors.Is(err, io.EOF) && line == "" {
+			return "", true, nil
+		}
+		line = strings.TrimSuffix(line, "\n")
+		line = strings.TrimSuffix(line, "\r")
+		return line, false, nil
+	}
+
+	line, eof, err := readLine()
+	if err != nil || eof {
+		return nil, false, err
+	}
+
+	// Skip optional shebang line.
+	if strings.HasPrefix(line, "#!") {
+		line, eof, err = readLine()
+		if err != nil || eof {
+			return nil, false, err
+		}
+	}
+
+	// Skip optional blank lines before the opening delimiter.
+	for strings.TrimSpace(line) == "" {
+		line, eof, err = readLine()
+		if err != nil || eof {
+			return nil, false, err
+		}
+	}
+
+	if strings.TrimRight(line, " \t") != embeddedSpecDelimiter {
+		return nil, false, nil
+	}
+
+	var yamlLines []string
+	for {
+		line, eof, err = readLine()
+		if err != nil {
+			return nil, true, err
+		}
+		if eof {
+			return nil, true, fmt.Errorf("unclosed embedded spec delimiter %q", embeddedSpecDelimiter)
+		}
+		if strings.TrimRight(line, " \t") == embeddedSpecDelimiter {
+			return []byte(strings.Join(yamlLines, "\n")), true, nil
+		}
+		if after, ok := strings.CutPrefix(line, "#"); ok {
+			line = strings.TrimPrefix(after, " ")
+		}
+		yamlLines = append(yamlLines, line)
+	}
 }
 
 // ParseSpec decodes and validates a YAML Command Spec for commandName.
