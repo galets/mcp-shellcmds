@@ -2,6 +2,7 @@ package shellcmds_test
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -604,5 +605,42 @@ params:
 				t.Fatalf("expected error or IsError=true for %q, got output: %s", tc.name, firstText(t, res))
 			}
 		})
+	}
+}
+
+func TestDisableLocalhostProtection(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, dir, "hello", "#!/bin/sh\necho ok\n")
+
+	sendWithCustomHost := func(t *testing.T, opts ...shellcmds.Option) int {
+		t.Helper()
+		srv, err := shellcmds.New(dir, opts...)
+		if err != nil {
+			t.Fatalf("shellcmds.New failed: %v", err)
+		}
+		ts := httptest.NewServer(srv.Handler())
+		t.Cleanup(ts.Close)
+
+		req, err := http.NewRequest(http.MethodPost, ts.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"0.1"}}}`))
+		if err != nil {
+			t.Fatalf("http.NewRequest: %v", err)
+		}
+		req.Host = "mcp.home"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("http request failed: %v", err)
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	if status := sendWithCustomHost(t); status != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden by default for Host mcp.home, got %d", status)
+	}
+	if status := sendWithCustomHost(t, shellcmds.WithDisableLocalhostProtection(true)); status == http.StatusForbidden {
+		t.Fatalf("expected non-403 status when localhost protection is disabled, got %d", status)
 	}
 }

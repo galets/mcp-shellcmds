@@ -31,6 +31,7 @@ go test -race ./...
 | `--host` | `127.0.0.1` | Host address to bind |
 | `--port` | `8080` | Port to listen on |
 | `--commands-dir` | `./commands` | Path to the **Commands Directory** |
+| `--disable-localhost-protection` | `false` | Disable MCP localhost/DNS rebinding `Host` header protection (use only behind a trusted reverse proxy) |
 
 The server exposes MCP over Streamable HTTP at `http://<host>:<port>/mcp`. There is no built-in authentication or TLS; bind to loopback (`127.0.0.1`) or place it behind a reverse proxy for remote access.
 

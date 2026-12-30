@@ -15,9 +15,10 @@ func main() {
 	host := flag.String("host", "127.0.0.1", "Host address to bind")
 	port := flag.Int("port", 8080, "Port to listen on")
 	commandsDir := flag.String("commands-dir", "./commands", "Directory containing executable Commands")
+	disableLocalhostProtection := flag.Bool("disable-localhost-protection", false, "Disable MCP localhost/DNS rebinding Host header protection (use only behind a trusted reverse proxy)")
 	flag.Parse()
 
-	srv, err := shellcmds.New(*commandsDir)
+	srv, err := shellcmds.New(*commandsDir, shellcmds.WithDisableLocalhostProtection(*disableLocalhostProtection))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "mcp-shellcmds: %v\n", err)
 		os.Exit(1)

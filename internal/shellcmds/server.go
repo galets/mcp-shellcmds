@@ -12,9 +12,32 @@ type Server struct {
 	httpHandler http.Handler
 }
 
+// Option configures a Server constructed by New.
+type Option func(*serverConfig)
+
+type serverConfig struct {
+	disableLocalhostProtection bool
+}
+
+// WithDisableLocalhostProtection configures whether the Streamable HTTP
+// handler disables automatic localhost/DNS rebinding Host header protection.
+// Only enable this behind a trusted reverse proxy.
+func WithDisableLocalhostProtection(disable bool) Option {
+	return func(c *serverConfig) {
+		c.disableLocalhostProtection = disable
+	}
+}
+
 // New discovers Commands in commandsDir and constructs a Server ready to serve
 // the Streamable HTTP MCP endpoint at /mcp.
-func New(commandsDir string) (*Server, error) {
+func New(commandsDir string, opts ...Option) (*Server, error) {
+	var cfg serverConfig
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+
 	absDir, commands, err := DiscoverCommands(commandsDir)
 	if err != nil {
 		return nil, err
@@ -35,7 +58,9 @@ func New(commandsDir string) (*Server, error) {
 
 	streamable := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		return mcpServer
-	}, nil)
+	}, &mcp.StreamableHTTPOptions{
+		DisableLocalhostProtection: cfg.disableLocalhostProtection,
+	})
 
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", streamable)
