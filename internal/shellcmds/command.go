@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Command describes a single executable file discovered in the Commands Directory.
@@ -14,11 +15,14 @@ type Command struct {
 	Dir         string
 	Description string
 	InputSchema map[string]any
+	Timeout     time.Duration
+	Spec        *CommandSpec
 }
 
 // DiscoverCommands resolves commandsDir to an absolute path, verifies it is an
 // existing directory, and performs a single flat scan for non-hidden executable
-// regular files (including symlinks resolving to one).
+// regular files (including symlinks resolving to one), loading any matching
+// Sidecar Spec (.yaml or .yml).
 func DiscoverCommands(commandsDir string) (string, []Command, error) {
 	absDir, err := filepath.Abs(commandsDir)
 	if err != nil {
@@ -38,7 +42,10 @@ func DiscoverCommands(commandsDir string) (string, []Command, error) {
 		return "", nil, fmt.Errorf("read commands directory %q: %w", absDir, err)
 	}
 
-	var commands []Command
+	execCommands := make(map[string]string)
+	var cmdOrder []string
+	sidecars := make(map[string][]string)
+
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, ".") {
@@ -50,14 +57,74 @@ func DiscoverCommands(commandsDir string) (string, []Command, error) {
 		if err != nil {
 			continue
 		}
-		if !fi.Mode().IsRegular() || fi.Mode().Perm()&0o111 == 0 {
+		if !fi.Mode().IsRegular() {
 			continue
 		}
 
+		if base, ok := stripSidecarExt(name); ok {
+			sidecars[base] = append(sidecars[base], name)
+			continue
+		}
+
+		if fi.Mode().Perm()&0o111 == 0 {
+			continue
+		}
+
+		execCommands[name] = fullPath
+		cmdOrder = append(cmdOrder, name)
+	}
+
+	for base, files := range sidecars {
+		if len(files) > 1 {
+			return "", nil, fmt.Errorf("command %q has conflicting sidecar specs: %s", base, strings.Join(files, ", "))
+		}
+		if _, ok := execCommands[base]; !ok {
+			return "", nil, fmt.Errorf("orphan sidecar spec %q has no matching executable command %q", files[0], base)
+		}
+	}
+
+	commands := make([]Command, 0, len(cmdOrder))
+	for _, name := range cmdOrder {
+		fullPath := execCommands[name]
+		if files, ok := sidecars[name]; ok {
+			specPath := filepath.Join(absDir, files[0])
+			data, err := os.ReadFile(specPath)
+			if err != nil {
+				return "", nil, fmt.Errorf("read sidecar spec %q: %w", files[0], err)
+			}
+			spec, err := ParseSpec(name, data)
+			if err != nil {
+				return "", nil, fmt.Errorf("sidecar spec %q: %w", files[0], err)
+			}
+			commands = append(commands, newSpecCommand(name, fullPath, absDir, spec))
+			continue
+		}
 		commands = append(commands, newSpeclessCommand(name, fullPath, absDir))
 	}
 
 	return absDir, commands, nil
+}
+
+func stripSidecarExt(name string) (string, bool) {
+	if base, ok := strings.CutSuffix(name, ".yaml"); ok && base != "" {
+		return base, true
+	}
+	if base, ok := strings.CutSuffix(name, ".yml"); ok && base != "" {
+		return base, true
+	}
+	return "", false
+}
+
+func newSpecCommand(name, path, dir string, spec *CommandSpec) Command {
+	return Command{
+		Name:        name,
+		Path:        path,
+		Dir:         dir,
+		Description: spec.Description,
+		InputSchema: spec.InputSchema(),
+		Timeout:     spec.Timeout,
+		Spec:        spec,
+	}
 }
 
 func newSpeclessCommand(name, path, dir string) Command {

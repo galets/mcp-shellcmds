@@ -204,3 +204,405 @@ exit 42
 		}
 	}
 }
+
+func writeFile(t *testing.T, dir, name, content string, mode os.FileMode) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		t.Fatalf("write file %s: %v", name, err)
+	}
+	return path
+}
+
+func TestSidecarYamlAndYmlSchemaGeneration(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, dir, "deploy", "#!/bin/sh\necho ok\n")
+	writeFile(t, dir, "deploy.yaml", `
+description: Deploy a service
+timeout: 30s
+stdin: true
+extra_args: true
+params:
+  - name: env
+    type: string
+    required: true
+    description: Target environment
+    enum: [dev, staging, prod]
+  - name: replicas
+    type: integer
+    default: 2
+  - name: ratio
+    type: number
+    default: 0.5
+  - name: dry_run
+    type: boolean
+    default: false
+`, 0o644)
+
+	writeExecutable(t, dir, "read-config", "#!/bin/sh\necho cfg\n")
+	writeFile(t, dir, "read-config.yml", `
+params:
+  - name: profile
+    type: string
+    pass_as: positional
+`, 0o644)
+
+	session, _ := startTestClient(t, dir)
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+
+	got := make(map[string]*mcp.Tool, len(res.Tools))
+	for _, tool := range res.Tools {
+		got[tool.Name] = tool
+	}
+
+	if len(got) != 2 {
+		t.Fatalf("expected 2 tools (sidecars must not be listed), got %d: %v", len(got), got)
+	}
+
+	deploy, ok := got["deploy"]
+	if !ok {
+		t.Fatalf("missing tool deploy")
+	}
+	if deploy.Description != "Deploy a service" {
+		t.Errorf("deploy description = %q, want %q", deploy.Description, "Deploy a service")
+	}
+	schema := deploy.InputSchema.(map[string]any)
+	props := schema["properties"].(map[string]any)
+
+	if _, ok := props["stdin"]; !ok {
+		t.Errorf("deploy schema missing stdin property")
+	}
+	if _, ok := props["args"]; !ok {
+		t.Errorf("deploy schema missing args property")
+	}
+	envProp := props["env"].(map[string]any)
+	if envProp["type"] != "string" || envProp["description"] != "Target environment" {
+		t.Errorf("env prop = %#v", envProp)
+	}
+	enumSlice, ok := envProp["enum"].([]any)
+	if !ok || len(enumSlice) != 3 || enumSlice[0] != "dev" || enumSlice[2] != "prod" {
+		t.Errorf("env enum = %#v, want [dev staging prod]", envProp["enum"])
+	}
+	reqSlice, ok := schema["required"].([]any)
+	if !ok || len(reqSlice) != 1 || reqSlice[0] != "env" {
+		t.Errorf("deploy required = %#v, want [env]", schema["required"])
+	}
+	if repProp := props["replicas"].(map[string]any); repProp["default"] != float64(2) {
+		t.Errorf("replicas default = %#v (%T), want 2", repProp["default"], repProp["default"])
+	}
+	if ratioProp := props["ratio"].(map[string]any); ratioProp["default"] != float64(0.5) {
+		t.Errorf("ratio default = %#v (%T), want 0.5", ratioProp["default"], ratioProp["default"])
+	}
+	if dryProp := props["dry_run"].(map[string]any); dryProp["default"] != false {
+		t.Errorf("dry_run default = %#v (%T), want false", dryProp["default"], dryProp["default"])
+	}
+
+	readCfg, ok := got["read-config"]
+	if !ok {
+		t.Fatalf("missing tool read-config")
+	}
+	if readCfg.Description != "Execute command read-config" {
+		t.Errorf("read-config default description = %q, want %q", readCfg.Description, "Execute command read-config")
+	}
+	rcProps := readCfg.InputSchema.(map[string]any)["properties"].(map[string]any)
+	if _, ok := rcProps["stdin"]; ok {
+		t.Errorf("read-config schema must not include stdin when stdin defaults to false")
+	}
+	if _, ok := rcProps["args"]; ok {
+		t.Errorf("read-config schema must not include args when extra_args defaults to false")
+	}
+	if _, ok := rcProps["profile"]; !ok {
+		t.Errorf("read-config schema missing profile property")
+	}
+}
+
+func TestNewFailsOnInvalidSidecarSpecs(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+	}{
+		{
+			name: "orphan yaml sidecar",
+			setup: func(t *testing.T, dir string) {
+				writeFile(t, dir, "ghost.yaml", "description: orphan\n", 0o644)
+			},
+		},
+		{
+			name: "orphan yml sidecar",
+			setup: func(t *testing.T, dir string) {
+				writeFile(t, dir, "ghost.yml", "description: orphan\n", 0o644)
+			},
+		},
+		{
+			name: "sidecar targeting non-executable file",
+			setup: func(t *testing.T, dir string) {
+				writeFile(t, dir, "script", "#!/bin/sh\necho hi\n", 0o644)
+				writeFile(t, dir, "script.yaml", "description: target not exec\n", 0o644)
+			},
+		},
+		{
+			name: "both yaml and yml sidecars for same command",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "description: one\n", 0o644)
+				writeFile(t, dir, "cmd.yml", "description: two\n", 0o644)
+			},
+		},
+		{
+			name: "invalid yaml syntax",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params: [unclosed\n", 0o644)
+			},
+		},
+		{
+			name: "unknown top-level field",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "bogus: true\n", 0o644)
+			},
+		},
+		{
+			name: "missing param name",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - type: string\n", 0o644)
+			},
+		},
+		{
+			name: "unknown param type",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - name: x\n    type: array\n", 0o644)
+			},
+		},
+		{
+			name: "duplicate param names",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - name: x\n    type: string\n  - name: x\n    type: integer\n", 0o644)
+			},
+		},
+		{
+			name: "invalid pass_as",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - name: x\n    type: string\n    pass_as: env\n", 0o644)
+			},
+		},
+		{
+			name: "invalid timeout syntax",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "timeout: soon\n", 0o644)
+			},
+		},
+		{
+			name: "zero timeout",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "timeout: 0s\n", 0o644)
+			},
+		},
+		{
+			name: "negative timeout",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "timeout: -5s\n", 0o644)
+			},
+		},
+		{
+			name: "mismatched enum scalar type",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - name: n\n    type: integer\n    enum: [1, \"two\"]\n", 0o644)
+			},
+		},
+		{
+			name: "mismatched default scalar type",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - name: n\n    type: integer\n    default: 1.5\n", 0o644)
+			},
+		},
+		{
+			name: "default not in enum",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "cmd", "#!/bin/sh\necho hi\n")
+				writeFile(t, dir, "cmd.yaml", "params:\n  - name: env\n    type: string\n    enum: [dev, prod]\n    default: staging\n", 0o644)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tc.setup(t, dir)
+			if _, err := shellcmds.New(dir); err == nil {
+				t.Fatalf("expected shellcmds.New to fail for %q, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestSidecarArgOrderingDefaultsBooleansAndExtraArgs(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, dir, "run", `#!/bin/sh
+for a in "$@"; do
+  printf "arg=<%s>\n" "$a"
+done
+printf "stdin=<%s>\n" "$(cat)"
+`)
+	writeFile(t, dir, "run.yaml", `
+stdin: true
+extra_args: true
+params:
+  - name: first_pos
+    type: string
+    required: true
+    pass_as: positional
+  - name: env
+    type: string
+    default: dev
+    enum: [dev, prod]
+  - name: count
+    type: integer
+    default: 3
+  - name: ratio
+    type: number
+  - name: verbose
+    type: boolean
+    default: false
+  - name: dry_run
+    type: boolean
+  - name: second_pos
+    type: integer
+    default: 9
+    pass_as: positional
+`, 0o644)
+
+	session, _ := startTestClient(t, dir)
+
+	// Test defaults applied, flags before positionals, false/unset bools omitted, extra_args last.
+	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "run",
+		Arguments: map[string]any{
+			"first_pos": "target",
+			"ratio":     1.25,
+			"dry_run":   true,
+			"args":      []string{"extra1", "extra2"},
+			"stdin":     "hello",
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("expected IsError=false, got true: %s", firstText(t, res))
+	}
+
+	got := firstText(t, res)
+	want := strings.Join([]string{
+		"arg=<--env>",
+		"arg=<dev>",
+		"arg=<--count>",
+		"arg=<3>",
+		"arg=<--ratio>",
+		"arg=<1.25>",
+		"arg=<--dry_run>",
+		"arg=<target>",
+		"arg=<9>",
+		"arg=<extra1>",
+		"arg=<extra2>",
+		"stdin=<hello>",
+	}, "\n") + "\n"
+
+	if got != want {
+		t.Fatalf("output mismatch\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSidecarRuntimeValidationRejections(t *testing.T) {
+	dir := t.TempDir()
+	writeExecutable(t, dir, "strict", `#!/bin/sh
+echo should-not-run
+`)
+	writeFile(t, dir, "strict.yaml", `
+stdin: false
+extra_args: false
+params:
+  - name: service
+    type: string
+    required: true
+    enum: [api, worker]
+  - name: count
+    type: integer
+  - name: ratio
+    type: number
+  - name: force
+    type: boolean
+`, 0o644)
+
+	session, _ := startTestClient(t, dir)
+
+	cases := []struct {
+		name string
+		args map[string]any
+	}{
+		{
+			name: "missing required param",
+			args: map[string]any{},
+		},
+		{
+			name: "undeclared field",
+			args: map[string]any{"service": "api", "bogus": "x"},
+		},
+		{
+			name: "stdin rejected when stdin false",
+			args: map[string]any{"service": "api", "stdin": "hi"},
+		},
+		{
+			name: "args rejected when extra_args false",
+			args: map[string]any{"service": "api", "args": []string{"a"}},
+		},
+		{
+			name: "value outside enum",
+			args: map[string]any{"service": "db"},
+		},
+		{
+			name: "wrong type for string",
+			args: map[string]any{"service": 123},
+		},
+		{
+			name: "float rejected for integer",
+			args: map[string]any{"service": "api", "count": 1.5},
+		},
+		{
+			name: "wrong type for number",
+			args: map[string]any{"service": "api", "ratio": "fast"},
+		},
+		{
+			name: "wrong type for boolean",
+			args: map[string]any{"service": "api", "force": "yes"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+				Name:      "strict",
+				Arguments: tc.args,
+			})
+			if err != nil {
+				// Protocol-level rejection is acceptable (e.g., SDK schema check).
+				return
+			}
+			if !res.IsError {
+				t.Fatalf("expected error or IsError=true for %q, got output: %s", tc.name, firstText(t, res))
+			}
+		})
+	}
+}
