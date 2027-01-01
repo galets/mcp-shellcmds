@@ -17,6 +17,7 @@ type Option func(*serverConfig)
 
 type serverConfig struct {
 	disableLocalhostProtection bool
+	version                    string
 }
 
 // WithDisableLocalhostProtection configures whether the Streamable HTTP
@@ -25,6 +26,14 @@ type serverConfig struct {
 func WithDisableLocalhostProtection(disable bool) Option {
 	return func(c *serverConfig) {
 		c.disableLocalhostProtection = disable
+	}
+}
+
+// WithVersion sets the server version reported in MCP Implementation metadata.
+// If unset or empty, it defaults to "dev".
+func WithVersion(version string) Option {
+	return func(c *serverConfig) {
+		c.version = version
 	}
 }
 
@@ -43,9 +52,14 @@ func New(commandsDir string, opts ...Option) (*Server, error) {
 		return nil, err
 	}
 
+	version := cfg.version
+	if version == "" {
+		version = "dev"
+	}
+
 	mcpServer := mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-shellcmds",
-		Version: "0.1.0",
+		Version: version,
 	}, nil)
 
 	for _, cmd := range commands {

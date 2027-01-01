@@ -9,7 +9,13 @@ The goal is to let AI agents or other external callers invoke a small, curated s
 Requires **Go 1.25.0+**.
 
 ```sh
-go build -o mcp-shellcmds ./cmd/mcp-shellcmds
+make build
+```
+
+Or build directly with Go linker flags to embed `VERSION`:
+
+```sh
+go build -ldflags "-X main.version=$(cat VERSION)" -o dist/mcp-shellcmds ./cmd/mcp-shellcmds
 ```
 
 Run the test suite:
@@ -21,7 +27,7 @@ go test -race ./...
 ## Usage
 
 ```sh
-./mcp-shellcmds --host 127.0.0.1 --port 8080 --commands-dir ./commands
+./dist/mcp-shellcmds --host 127.0.0.1 --port 8080 --commands-dir ./commands
 ```
 
 ### CLI Flags
@@ -32,6 +38,7 @@ go test -race ./...
 | `--port` | `8080` | Port to listen on |
 | `--commands-dir` | `./commands` | Path to the **Commands Directory** |
 | `--disable-localhost-protection` | `false` | Disable MCP localhost/DNS rebinding `Host` header protection (use only behind a trusted reverse proxy) |
+| `--version` | `false` | Print `mcp-shellcmds <version>` and exit |
 
 The server exposes MCP over Streamable HTTP at `http://<host>:<port>/mcp`. There is no built-in authentication or TLS; bind to loopback (`127.0.0.1`) or place it behind a reverse proxy for remote access.
 
