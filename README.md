@@ -126,6 +126,20 @@ For spec-less **Commands**, `args` elements are passed positionally in order.
 - **Size limits**: `stdin` payloads larger than `1 MiB` (`1048576` bytes) are rejected before execution. Merged stdout+stderr output is capped at `1 MiB`; exceeding it retains the first `1 MiB` and appends `\n[output truncated at 1048576 bytes]`.
 - **Non-zero exits**: returned as an MCP tool result with `isError: true`, merged output, and exit status.
 
+## Examples
+
+Runnable example **Commands** live under [`examples/commands/`](examples/commands/):
+
+- `read-config`: spec-less **Command** accepting optional `args` (profile name) and `stdin`.
+- `write-config` + `write-config.yaml`: **Sidecar Spec** with `stdin: true` and a required positional `target` parameter.
+- `restart-service`: **Embedded Spec** using `# ---` delimiters, an `enum` parameter (`api`, `worker`), and an optional boolean flag (`--force`).
+
+Start the server against the examples directory:
+
+```sh
+./dist/mcp-shellcmds --commands-dir ./examples/commands
+```
+
 ## Design Docs
 
 - [GLOSSARY.md](GLOSSARY.md)

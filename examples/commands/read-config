@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+profile="${1:-default}"
+printf "profile=%s\nlog_level=info\n" "$profile"

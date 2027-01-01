@@ -1,0 +1,8 @@
+description: Write configuration content received on stdin
+stdin: true
+params:
+  - name: target
+    type: string
+    required: true
+    pass_as: positional
+    description: Config profile name
