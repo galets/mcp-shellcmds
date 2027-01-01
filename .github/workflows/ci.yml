@@ -22,12 +22,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: 'stable'
           cache: true
 
       - name: Check formatting (gofmt)
@@ -62,12 +62,12 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: 'stable'
           cache: true
 
       - name: Run tests with race detector
@@ -92,7 +92,7 @@ jobs:
             ./examples/commands
 
       - name: Upload binary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mcp-shellcmds-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/mcp-shellcmds-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -104,13 +104,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download linux/amd64 binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mcp-shellcmds-linux-amd64
           path: release
 
       - name: Download linux/arm64 binary
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: mcp-shellcmds-linux-arm64
           path: release
@@ -123,7 +123,7 @@ jobs:
           cat SHA256SUMS
 
       - name: Upload release bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: mcp-shellcmds-release
           path: release/
