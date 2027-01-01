@@ -12,6 +12,10 @@ Default canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`
 
 Single-context layout (`GLOSSARY.md` + `docs/adr/` at the repo root). See `docs/agents/domain.md`.
 
+### Releasing
+
+CI builds and verifies binaries without auto-releasing. To release a successful GitHub Actions build on demand via `gh`, follow `docs/agents/release.md`.
+
 ## Versioning
 
 The version lives in `VERSION` using `major.minor.build` format, starting at `1.0.0`.

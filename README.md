@@ -146,6 +146,12 @@ Start the server against the examples directory:
 - [ADR 0001: Direct execution and minimal environment](docs/adr/0001-direct-exec-and-minimal-env.md)
 - [ADR 0002: Unified YAML Command Spec with spec-less fallback](docs/adr/0002-unified-yaml-spec-and-specless-fallback.md)
 
+## CI & Releasing
+
+GitHub Actions (`.github/workflows/ci.yml`) runs `gofmt`, `go vet`, `govulncheck`, `go test -race ./...`, builds static `linux/amd64` and `linux/arm64` binaries, and runs [`scripts/e2e-smoke.sh`](scripts/e2e-smoke.sh) natively on both architectures. Successful builds do not automatically trigger a release.
+
+To promote a successful CI build into a GitHub Release on demand, follow [`docs/agents/release.md`](docs/agents/release.md).
+
 ## License
 
 See [LICENSE](LICENSE).

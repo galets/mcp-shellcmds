@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Static checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting (gofmt)
+        run: |
+          UNFORMATTED="$(gofmt -l .)"
+          if [[ -n "$UNFORMATTED" ]]; then
+            echo "Unformatted Go files:"
+            echo "$UNFORMATTED"
+            exit 1
+          fi
+
+      - name: Run go vet
+        run: go vet ./...
+
+      - name: Run govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  build-and-verify:
+    name: Build & verify (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-latest
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run tests with race detector
+        run: go test -race ./...
+
+      - name: Build binary
+        run: |
+          VERSION="$(cat VERSION)"
+          OUTPUT="dist/mcp-shellcmds-${{ matrix.goos }}-${{ matrix.goarch }}"
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath -ldflags "-X main.version=${VERSION}" \
+            -o "${OUTPUT}" ./cmd/mcp-shellcmds
+          ls -lh "${OUTPUT}"
+
+      - name: Run E2E smoke test
+        run: |
+          chmod +x scripts/e2e-smoke.sh
+          ./scripts/e2e-smoke.sh \
+            "dist/mcp-shellcmds-${{ matrix.goos }}-${{ matrix.goarch }}" \
+            "$(cat VERSION)" \
+            ./examples/commands
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-shellcmds-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/mcp-shellcmds-${{ matrix.goos }}-${{ matrix.goarch }}
+          if-no-files-found: error
+
+  package-checksums:
+    name: Package release bundle & checksums
+    needs: [checks, build-and-verify]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download linux/amd64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: mcp-shellcmds-linux-amd64
+          path: release
+
+      - name: Download linux/arm64 binary
+        uses: actions/download-artifact@v4
+        with:
+          name: mcp-shellcmds-linux-arm64
+          path: release
+
+      - name: Make binaries executable and compute SHA256SUMS
+        run: |
+          cd release
+          chmod +x mcp-shellcmds-linux-amd64 mcp-shellcmds-linux-arm64
+          sha256sum mcp-shellcmds-linux-amd64 mcp-shellcmds-linux-arm64 > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload release bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: mcp-shellcmds-release
+          path: release/
+          if-no-files-found: error
