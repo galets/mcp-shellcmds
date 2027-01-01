@@ -644,3 +644,20 @@ func TestDisableLocalhostProtection(t *testing.T) {
 		t.Fatalf("expected non-403 status when localhost protection is disabled, got %d", status)
 	}
 }
+
+func TestExamplesCommandsLoadCleanly(t *testing.T) {
+	session, _ := startTestClient(t, filepath.Join("..", "..", "examples", "commands"))
+	res, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	got := make(map[string]bool, len(res.Tools))
+	for _, tool := range res.Tools {
+		got[tool.Name] = true
+	}
+	for _, want := range []string{"read-config", "write-config", "restart-service"} {
+		if !got[want] {
+			t.Errorf("expected example Command %q to be loaded, got tools: %v", want, got)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 func stdinSchemaProperty() map[string]any {
@@ -147,7 +148,7 @@ func (s *CommandSpec) BuildArgs(rawArgs json.RawMessage) ([]string, string, erro
 			continue
 		}
 
-		if len(p.Enum) > 0 && !containsScalar(p.Enum, val) {
+		if len(p.Enum) > 0 && !slices.Contains(p.Enum, val) {
 			return nil, "", fmt.Errorf("param %q value %v is not one of %v", p.Name, val, p.Enum)
 		}
 

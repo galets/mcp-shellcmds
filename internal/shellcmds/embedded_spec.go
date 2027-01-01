@@ -27,7 +27,7 @@ func readEmbeddedSpec(path string) ([]byte, bool, error) {
 func extractEmbeddedSpec(r io.Reader) ([]byte, bool, error) {
 	br := bufio.NewReader(r)
 
-	// Bail out early on binary files or scripts that do not start with a
+	// Bail out early on binary files or Commands that do not start with a
 	// comment, shebang, or whitespace, avoiding an unbounded ReadString('\n').
 	peek, err := br.Peek(1)
 	if err != nil {

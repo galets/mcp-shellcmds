@@ -174,7 +174,7 @@ func validateParamSpec(commandName string, index int, rp rawParamSpec, seen map[
 		if err != nil {
 			return ParamSpec{}, fmt.Errorf("command %q: param %q invalid default value %v: %w", commandName, rp.Name, val, err)
 		}
-		if len(p.Enum) > 0 && !containsScalar(p.Enum, norm) {
+		if len(p.Enum) > 0 && !slices.Contains(p.Enum, norm) {
 			return ParamSpec{}, fmt.Errorf("command %q: param %q default value %v is not in enum %v", commandName, rp.Name, norm, p.Enum)
 		}
 		p.Default = norm
@@ -256,10 +256,6 @@ func validateScalar(v any, pt ParamType, fromJSON bool) (any, error) {
 	default:
 		return nil, fmt.Errorf("unknown type %q", pt)
 	}
-}
-
-func containsScalar(enum []any, val any) bool {
-	return slices.Contains(enum, val)
 }
 
 func formatScalar(val any, pt ParamType) string {
