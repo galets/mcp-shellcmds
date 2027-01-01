@@ -23,9 +23,9 @@ func writeExecutable(t *testing.T, dir, name, content string) string {
 	return path
 }
 
-func startTestClient(t *testing.T, dir string) (*mcp.ClientSession, string) {
+func startTestClient(t *testing.T, dir string, opts ...shellcmds.Option) (*mcp.ClientSession, string) {
 	t.Helper()
-	srv, err := shellcmds.New(dir)
+	srv, err := shellcmds.New(dir, opts...)
 	if err != nil {
 		t.Fatalf("shellcmds.New(%q): %v", dir, err)
 	}

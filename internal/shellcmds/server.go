@@ -2,6 +2,7 @@ package shellcmds
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -18,6 +19,7 @@ type Option func(*serverConfig)
 type serverConfig struct {
 	disableLocalhostProtection bool
 	version                    string
+	defaultTimeout             time.Duration
 }
 
 // WithDisableLocalhostProtection configures whether the Streamable HTTP
@@ -34,6 +36,15 @@ func WithDisableLocalhostProtection(disable bool) Option {
 func WithVersion(version string) Option {
 	return func(c *serverConfig) {
 		c.version = version
+	}
+}
+
+// WithDefaultTimeout sets the default execution timeout for Commands that do
+// not specify a timeout in their Command Spec (including spec-less Commands).
+// If unset or non-positive, it defaults to 30s.
+func WithDefaultTimeout(timeout time.Duration) Option {
+	return func(c *serverConfig) {
+		c.defaultTimeout = timeout
 	}
 }
 
@@ -57,12 +68,20 @@ func New(commandsDir string, opts ...Option) (*Server, error) {
 		version = "dev"
 	}
 
+	timeout := cfg.defaultTimeout
+	if timeout <= 0 {
+		timeout = defaultTimeout
+	}
+
 	mcpServer := mcp.NewServer(&mcp.Implementation{
 		Name:    "mcp-shellcmds",
 		Version: version,
 	}, nil)
 
 	for _, cmd := range commands {
+		if cmd.Timeout <= 0 {
+			cmd.Timeout = timeout
+		}
 		mcpServer.AddTool(&mcp.Tool{
 			Name:        cmd.Name,
 			Description: cmd.Description,

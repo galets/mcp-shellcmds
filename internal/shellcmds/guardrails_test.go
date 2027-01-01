@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/galets/mcp-shellcmds/internal/shellcmds"
 )
 
 func TestEnvAllowlistIsolation(t *testing.T) {
@@ -94,6 +96,61 @@ func TestTimeoutCancellationReturnsCapturedOutput(t *testing.T) {
 	}
 	if !strings.Contains(strings.ToLower(out), "timed out") {
 		t.Errorf("expected clear timeout message, got:\n%s", out)
+	}
+}
+
+func TestDefaultTimeoutTermination(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(t *testing.T, dir string)
+	}{
+		{
+			name: "spec-less command",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "slow-default", "#!/bin/sh\necho before-default-timeout\nsleep 5\necho after-default-timeout\n")
+			},
+		},
+		{
+			name: "specced command without timeout",
+			setup: func(t *testing.T, dir string) {
+				writeExecutable(t, dir, "slow-default", "#!/bin/sh\necho before-default-timeout\nsleep 5\necho after-default-timeout\n")
+				writeFile(t, dir, "slow-default.yaml", "description: Command without timeout\n", 0o644)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tc.setup(t, dir)
+
+			session, _ := startTestClient(t, dir, shellcmds.WithDefaultTimeout(200*time.Millisecond))
+			start := time.Now()
+			res, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+				Name: "slow-default",
+			})
+			elapsed := time.Since(start)
+			if err != nil {
+				t.Fatalf("CallTool: %v", err)
+			}
+			if elapsed > 2*time.Second {
+				t.Fatalf("default timeout took too long: %v (want << 5s)", elapsed)
+			}
+			if !res.IsError {
+				t.Fatalf("expected IsError=true on default timeout, got false: %s", firstText(t, res))
+			}
+
+			out := firstText(t, res)
+			if !strings.Contains(out, "before-default-timeout") {
+				t.Errorf("expected captured output before timeout, got:\n%s", out)
+			}
+			if strings.Contains(out, "after-default-timeout") {
+				t.Errorf("command continued past default timeout, got:\n%s", out)
+			}
+			if !strings.Contains(strings.ToLower(out), "timed out") {
+				t.Errorf("expected clear timeout message, got:\n%s", out)
+			}
+		})
 	}
 }
 
